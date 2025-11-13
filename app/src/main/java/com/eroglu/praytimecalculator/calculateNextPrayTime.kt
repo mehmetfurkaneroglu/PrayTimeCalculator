@@ -6,8 +6,11 @@ import java.util.Date
 import java.util.Locale
 
 fun calculateNextPrayTime(jsonString: String, from: Date): Pair<Date, String>? { // jsonString: assets/vakitler.json dosyasının metin hali / from: kullanıcı tarafından seçilen tarih-saat / Pair<Date, String> → yani hem vakit zamanı hem de vakit adı (örnek: “İkindi”)
-    val gson = Gson() // Gson → Google’ın JSON’u Kotlin sınıfına dönüştüren kütüphanesi
-    val prayTimeData = gson.fromJson(jsonString, PrayTimeData::class.java) // PrayTimeData → JSON’un ana yapısı
+    val gson = Gson() // Gson → Google’ın JSON’u Kotlin sınıfına dönüştüren kütüphanesi - Amacı: JSON ↔ Nesne dönüşümünü kolaylaştırmak - Gson kütüphanesi Java ile yazılmış bir kütüphane.
+    val prayTimeData = gson.fromJson(jsonString, PrayTimeData::class.java) // Bu JSON metnini al, PrayTimeData tipinde bir nesne haline getir.
+    // fun <T> fromJson(json: String, classOfT: Class<T>): T
+    // JSON metni (json) ve hangi sınıfa dönüştüreceğini gösteren Class<T> nesnesi
+    // jsonString = senin vakitler.json içeriği - PrayTimeData::class.java = Gson’a “bunu PrayTimeData nesnesine çevir” komutu
     val prayTimes: List<PrayTime> = prayTimeData.data // elimizde her gün için PrayTime nesneleri listesi olur
 
     val dateFormatter = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) // dateFormatter: sadece tarihi işler (“2025-11-12”)
