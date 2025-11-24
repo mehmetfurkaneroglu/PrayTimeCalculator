@@ -2,53 +2,74 @@ package com.eroglu.praytimecalculator
 
 import com.google.gson.Gson
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
 fun calculateNextPrayTime(jsonString: String, from: Date): Pair<Date, String>? { // jsonString: assets/vakitler.json dosyasının metin hali / from: kullanıcı tarafından seçilen tarih-saat / Pair<Date, String> → yani hem vakit zamanı hem de vakit adı (örnek: “İkindi”)
     val gson = Gson() // Gson → Google’ın JSON’u Kotlin sınıfına dönüştüren kütüphanesi - Amacı: JSON ↔ Nesne dönüşümünü kolaylaştırmak - Gson kütüphanesi Java ile yazılmış bir kütüphane.
     val prayTimeData = gson.fromJson(jsonString, PrayTimeData::class.java) // Bu JSON metnini al, PrayTimeData tipinde bir nesne haline getir.
-    // fun <T> fromJson(json: String, classOfT: Class<T>): T
-    // JSON metni (json) ve hangi sınıfa dönüştüreceğini gösteren Class<T> nesnesi
-    // jsonString = senin vakitler.json içeriği - PrayTimeData::class.java = Gson’a “bunu PrayTimeData nesnesine çevir” komutu
-    val prayTimes: List<PrayTime> = prayTimeData.data // elimizde her gün için PrayTime nesneleri listesi olur
+    val prayTimes = prayTimeData.data
 
+    // Tarih formatlayıcılar
     val dateFormatter = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) // dateFormatter: sadece tarihi işler (“2025-11-12”)
     val dateTimeFormatter = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) // dateTimeFormatter: tarih + saati işler (“2025-11-12 12:30”)
 
-    val fromDateStr = dateFormatter.format(from) // fromDateStr: “2025-11-12” gibi, saat kısmı yok.
-    val fromDate = dateFormatter.parse(fromDateStr) // fromDate: bu tarih nesnesine dönüştürülüyor. (Ama saat sıfırlanıyor, yani günün başlangıcı.)
+    // 1. Adım: Dün, Bugün ve Yarın tarihlerini belirle
+    val calendar = Calendar.getInstance()
+    calendar.time = from
 
-    val todayRecord = prayTimes.firstOrNull { it.tarih == fromDateStr } // JSON listesindeki bugüne ait veriyi buluyor. Örnek: "tarih": "2025-11-12"
+    // Bugün
+    val todayStr = dateFormatter.format(calendar.time)
 
-    if (todayRecord != null) { // Bugünün vakitleri varsa findNextPrayerInDay() fonksiyonuna gönderiyor
-        val next = findNextPrayerInDay(todayRecord, from, dateTimeFormatter) // O fonksiyon “şu andan sonraki en yakın vakti” bulursa onu döndürüyor
-        if (next != null) return next
+    // Yarın
+    calendar.add(Calendar.DATE, 1)
+    val tomorrowStr = dateFormatter.format(calendar.time)
+
+    // Dün (Tekrar bugüne dönüp 1 çıkararak)
+    calendar.time = from
+    calendar.add(Calendar.DATE, -1)
+    val yesterdayStr = dateFormatter.format(calendar.time)
+
+    // 2. Adım: Bu 3 günün verisini listeden bul
+    val records = listOfNotNull(
+        prayTimes.firstOrNull { it.tarih == yesterdayStr },
+        prayTimes.firstOrNull { it.tarih == todayStr },
+        prayTimes.firstOrNull { it.tarih == tomorrowStr }
+    )
+
+    // 3. Adım: Bulunan tüm günlerin vakitlerini "düzeltilmiş" olarak tek bir listeye at
+    val combinedEvents = mutableListOf<Pair<String, Date>>()
+
+    for (record in records) {
+        combinedEvents.addAll(getCorrectedEventsForDay(record, dateTimeFormatter))
     }
 
-    val nextRecord = prayTimes // Eğer bugün tüm vakitler geçtiyse → yarınki imsak
-        .filter { // Tüm vakitleri filtreliyor → bugünden sonraki günleri buluyor.
-            val recDate = dateFormatter.parse(it.tarih)
-            !recDate.before(fromDate) // bugün ve sonrası
-        }
-        .sortedBy { dateFormatter.parse(it.tarih).time } // Sonra sıralıyor (bugün index 0, yarın index 1).
-        .getOrNull(1)   // bugün 0. index, yarın 1. index / Yarınki kaydı alıyor.
+    // 4. Adım: Tüm vakitleri kronolojik olarak sırala
+    val sortedEvents = combinedEvents.sortedBy { it.second }
 
-    if (nextRecord != null) { // Yani eğer bugün geçtiyse → yarın sabah imsak vaktini döndür.
-        val dateTime = dateTimeFormatter.parse("${nextRecord.tarih} ${nextRecord.imsak}")
-        return dateTime to "İmsak"
+    // 5. Adım: Şu andan (from) sonraki İLK vakti bul
+    val nextPrayer = sortedEvents.firstOrNull { it.second.after(from) }
+
+    if (nextPrayer != null) {
+        // Pair(Tarih, Vakit İsmi) formatında döndür
+        return nextPrayer.second to nextPrayer.first
     }
 
     return null
 }
 
-private fun findNextPrayerInDay( // Bu yardımcı fonksiyon, bugün için sıradaki vakti bulur
-    record: PrayTime,
-    now: Date,
-    dateTimeFormatter: SimpleDateFormat
-): Pair<Date, String>? {
+/**
+ * Bir güne ait vakitleri, "Öğle Pivotu" mantığıyla düzelterek (gerekirse gün ekleyip çıkararak) listeler.
+ */
+private fun getCorrectedEventsForDay(record: PrayTime, formatter: SimpleDateFormat): List<Pair<String, Date>> {
+    val events = mutableListOf<Pair<String, Date>>()
 
-    val events = listOf( // güne ait tüm namaz vakitleri ve adları.
+    // Referans: O günün Öğle vakti (Tarih atlamaz, güvenli)
+    val ogleDate = formatter.parse("${record.tarih} ${record.ogle}") ?: return emptyList()
+
+    // İşlenecek vakitler
+    val rawTimes = listOf(
         "İmsak" to record.imsak,
         "Sabah" to record.sabah,
         "Güneş" to record.gunes,
@@ -58,24 +79,31 @@ private fun findNextPrayerInDay( // Bu yardımcı fonksiyon, bugün için sırad
         "Yatsı" to record.yatsi
     )
 
-    val dateList = mutableListOf<Pair<String, Date>>()
+    for ((name, timeStr) in rawTimes) {
+        if (timeStr.isNotBlank()) {
+            // Önce vakti, ait olduğu kaydın tarihiyle (record.tarih) parse et
+            val pDate = formatter.parse("${record.tarih} $timeStr") ?: continue
 
-    // Bunları tarih nesnesine dönüştürür - Her birini “2025-11-12 12:15” gibi bir Date objesine çevirir.
-    for ((name, timeString) in events) {
-        if (timeString.isNotBlank()) {
-            val dt = dateTimeFormatter.parse("${record.tarih} $timeString")
-            dateList.add(name to dt)
+            val cal = Calendar.getInstance()
+            cal.time = pDate
+
+            // --- PIVOT MANTIĞI ---
+            // Eğer Sabah Grubu (İmsak, Güneş) Öğle'den SONRA ise (örn: 23:04), aslında DÜN'dür.
+            if (name in listOf("İmsak", "Sabah", "Güneş")) {
+                if (pDate.after(ogleDate)) {
+                    cal.add(Calendar.DATE, -1)
+                }
+            }
+
+            // Eğer Akşam Grubu (Yatsı, Akşam) Öğle'den ÖNCE ise (örn: 00:51), aslında YARIN'dır.
+            if (name in listOf("İkindi", "Akşam", "Yatsı")) {
+                if (pDate.before(ogleDate)) {
+                    cal.add(Calendar.DATE, 1)
+                }
+            }
+
+            events.add(name to cal.time)
         }
     }
-
-    // Sıralar ve sıradaki vakti bulur
-    val sorted = dateList.sortedBy { it.second.time }
-
-    for ((name, dt) in sorted) {
-        if (dt.after(now)) {
-            return dt to name
-        }
-    }
-
-    return null
+    return events
 }
